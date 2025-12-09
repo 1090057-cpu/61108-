@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>太空戰機：星際防衛者</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #050510;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none; /* 防止手機上的縮放和滾動 */
+        }
+
+        canvas {
+            display: block;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        #score-board {
+            color: #00ffff;
+            font-size: 24px;
+            font-weight: bold;
+            padding: 20px;
+            text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+            z-index: 10;
+        }
+
+        #start-screen, #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            backdrop-filter: blur(5px);
+            z-index: 20;
+        }
+
+        h1 {
+            color: #fff;
+            font-size: 48px;
+            margin-bottom: 10px;
+            text-shadow: 0 0 20px #ff00de, 0 0 40px #ff00de;
+            text-align: center;
+            letter-spacing: 2px;
+        }
+
+        p {
+            color: #ddd;
+            font-size: 18px;
+            margin-bottom: 30px;
+            text-align: center;
+            line-height: 1.5;
+        }
+
+        button {
+            background: linear-gradient(45deg, #ff00de, #00ffff);
+            border: none;
+            padding: 15px 40px;
+            color: white;
+            font-size: 24px;
+            font-weight: bold;
+            border-radius: 30px;
+            cursor: pointer;
+            box-shadow: 0 0 20px rgba(255, 0, 222, 0.5);
+            transition: transform 0.2s, box-shadow 0.2s;
+            text-transform: uppercase;
+        }
+
+        button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.8);
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        /* 手機操作提示 */
+        .mobile-controls-hint {
+            display: none;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 14px;
+            position: absolute;
+            bottom: 20px;
+            width: 100%;
+            text-align: center;
+        }
+
+        @media (max-width: 768px) {
+            h1 { font-size: 32px; }
+            button { font-size: 20px; padding: 12px 30px; }
+            .mobile-controls-hint { display: block; }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div id="score-board">分數: 0</div>
+        <div class="mobile-controls-hint">按住螢幕並拖曳來移動戰機，會自動射擊</div>
+        <!-- 新增武器模式提示文字 -->
+        <div id="weapon-toast" style="position: absolute; top: 20%; width: 100%; text-align: center; color: #fff; font-size: 30px; font-weight: bold; text-shadow: 0 0 10px #fff; opacity: 0; transition: opacity 0.5s; pointer-events: none;">
+            武器系統切換！
+        </div>
+    </div>
+
+    <!-- 開始畫面 -->
+    <div id="start-screen">
+        <h1>星際防衛者</h1>
+        <p>電腦：使用方向鍵移動，空白鍵射擊<br>手機：拖曳螢幕移動 (自動射擊)</p>
+        <button id="start-btn">開始任務</button>
+    </div>
+
+    <!-- 遊戲結束畫面 -->
+    <div id="game-over-screen" class="hidden">
+        <h1>任務失敗</h1>
+        <p>最終分數: <span id="final-score">0</span></p>
+        <button id="restart-btn">再次挑戰</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score-board');
+        const weaponToast = document.getElementById('weapon-toast');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const finalScoreElement = document.getElementById('final-score');
+
+        // 遊戲狀態
+        let gameRunning = false;
+        let score = 0;
+        let frames = 0;
+        let difficultyMultiplier = 1;
+        let isMobile = false;
+        let currentWeaponMode = 0; 
+
+        // 設置畫布大小
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            isMobile = canvas.width < 768;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 鍵盤輸入
+        const keys = {
+            ArrowUp: false,
+            ArrowDown: false,
+            ArrowLeft: false,
+            ArrowRight: false,
+            Space: false
+        };
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') keys.Space = true;
+            if (e.key === 'ArrowUp') keys.ArrowUp = true;
+            if (e.key === 'ArrowDown') keys.ArrowDown = true;
+            if (e.key === 'ArrowLeft') keys.ArrowLeft = true;
+            if (e.key === 'ArrowRight') keys.ArrowRight = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'Space') keys.Space = false;
+            if (e.key === 'ArrowUp') keys.ArrowUp = false;
+            if (e.key === 'ArrowDown') keys.ArrowDown = false;
+            if (e.key === 'ArrowLeft') keys.ArrowLeft = false;
+            if (e.key === 'ArrowRight') keys.ArrowRight = false;
+        });
+
+        // 觸控輸入 (手機)
+        let touchX = null;
+        let touchY = null;
+        let isTouching = false;
+
+        window.addEventListener('touchstart', (e) => {
+            isTouching = true;
+            touchX = e.touches[0].clientX;
+            touchY = e.touches[0].clientY;
+        }, {passive: false});
+
+        window.addEventListener('touchmove', (e) => {
+            e.preventDefault(); // 防止滾動
+            touchX = e.touches[0].clientX;
+            touchY = e.touches[0].clientY;
+        }, {passive: false});
+
+        window.addEventListener('touchend', () => {
+            isTouching = false;
+        });
+
+        // 遊戲物件類別
+        class Player {
+            constructor() {
+                this.width = 40;
+                this.height = 50;
+                this.x = canvas.width / 2 - this.width / 2;
+                this.y = canvas.height - 100;
+                this.speed = 7;
+                this.color = '#00ffff';
+                this.lastShot = 0;
+                this.weaponLevel = 1; 
+            }
+
+            draw() {
+                ctx.save();
+                // 戰機本體
+                ctx.beginPath();
+                ctx.moveTo(this.x + this.width / 2, this.y);
+                ctx.lineTo(this.x + this.width, this.y + this.height);
+                ctx.lineTo(this.x + this.width / 2, this.y + this.height - 15);
+                ctx.lineTo(this.x, this.y + this.height);
+                ctx.closePath();
+                
+                // 根據模式改變戰機顏色
+                const mode = Math.floor(score / 1000);
+                if (mode === 0) this.color = '#00ffff';      // 藍 (擴散)
+                else if (mode === 1) this.color = '#ff00ff'; // 粉 (機槍)
+                else if (mode === 2) this.color = '#00ff00'; // 綠 (散彈)
+                else if (mode === 3) this.color = '#00bfff'; // 深天藍 (波浪)
+                else if (mode === 4) this.color = '#ff4500'; // 橘紅 (蓮華)
+                else if (mode === 5) this.color = '#9400d3'; // 紫 (追蹤)
+                else if (mode === 6) this.color = '#e6e6fa'; // 淡紫/白 (螺旋)
+                else this.color = '#ffd700';                 // 金 (神格)
+
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+
+                // 根據武器等級繪製不同的視覺提示
+                if (this.weaponLevel >= 2) {
+                    ctx.fillStyle = (mode % 2 === 0) ? '#ff00de' : '#00ffff'; 
+                    ctx.fillRect(this.x - 5, this.y + 20, 5, 20);
+                    ctx.fillRect(this.x + this.width, this.y + 20, 5, 20);
+                }
+
+                // 引擎火焰
+                ctx.beginPath();
+                ctx.moveTo(this.x + this.width / 2 - 5, this.y + this.height - 10);
+                ctx.lineTo(this.x + this.width / 2 + 5, this.y + this.height - 10);
+                ctx.lineTo(this.x + this.width / 2, this.y + this.height + (Math.random() * 20 + 10));
+                ctx.fillStyle = '#ff9900';
+                ctx.fill();
+                ctx.restore();
+            }
+
+            update() {
+                // 電腦操作
+                if (!isMobile) {
+                    if (keys.ArrowLeft && this.x > 0) this.x -= this.speed;
+                    if (keys.ArrowRight && this.x < canvas.width - this.width) this.x += this.speed;
+                    if (keys.ArrowUp && this.y > 0) this.y -= this.speed;
+                    if (keys.ArrowDown && this.y < canvas.height - this.height) this.y += this.speed;
+
+                    // 射擊
+                    if (keys.Space) {
+                        this.shoot();
+                    }
+                } 
+                // 手機操作
+                else {
+                    if (isTouching) {
+                        // 平滑移動到手指位置
+                        const targetX = touchX - this.width / 2;
+                        const targetY = touchY - this.height - 50; // 手指上方一點點，避免遮擋
+                        
+                        this.x += (targetX - this.x) * 0.15;
+                        this.y += (targetY - this.y) * 0.15;
+
+                        // 邊界檢查
+                        if (this.x < 0) this.x = 0;
+                        if (this.x > canvas.width - this.width) this.x = canvas.width - this.width;
+                        if (this.y < 0) this.y = 0;
+                        if (this.y > canvas.height - this.height) this.y = canvas.height - this.height;
+
+                        this.shoot();
+                    }
+                }
+            }
+
+            shoot() {
+                const now = Date.now();
+                const mode = Math.floor(score / 1000);
+                
+                // 根據不同模式設定射擊邏輯
+                if (mode === 0) {
+                    // === 0-999分: 擴散型態 ===
+                    const localLevel = Math.floor(score / 100) + 1;
+                    const cooldown = Math.max(120, 150 - (localLevel * 5));
+
+                    if (now - this.lastShot > cooldown) { 
+                        const bulletCount = Math.min(localLevel, 7);
+                        if (bulletCount === 1) {
+                            bullets.push(new Bullet(this.x + this.width / 2, this.y));
+                        } else {
+                            for (let i = 0; i < bulletCount; i++) {
+                                const offset = i - (bulletCount - 1) / 2;
+                                const angle = offset * 0.1; 
+                                bullets.push(new Bullet(this.x + this.width / 2, this.y, angle, '#00ffff'));
+                            }
+                        }
+                        this.lastShot = now;
+                    }
+                } else if (mode === 1) {
+                    // === 1000-1999分: 機槍型態 ===
+                    const cooldown = 60;
+                    if (now - this.lastShot > cooldown) {
+                        const offsets = [-20, -10, 0, 10, 20];
+                        offsets.forEach(offset => {
+                            bullets.push(new Bullet(this.x + this.width / 2 + offset, this.y, 0, '#ff00ff'));
+                        });
+                        this.lastShot = now;
+                    }
+                } else if (mode === 2) {
+                    // === 2000-2999分: 散彈型態 ===
+                    const cooldown = 300;
+                    if (now - this.lastShot > cooldown) {
+                        for (let i = 0; i < 12; i++) {
+                            const angle = (Math.random() - 0.5) * 0.8; 
+                            const speedVar = Math.random() * 2;
+                            bullets.push(new Bullet(this.x + this.width / 2, this.y, angle, '#00ff00', 10 + speedVar));
+                        }
+                        this.lastShot = now;
+                    }
+                } else if (mode === 3) {
+                    // === 3000-3999分: 雷電波浪 ===
+                    const cooldown = 100;
+                    if (now - this.lastShot > cooldown) {
+                        [-20, 0, 20].forEach(offset => {
+                            bullets.push(new Bullet(this.x + this.width / 2 + offset, this.y, 0, '#00bfff', 10, 'wave'));
+                        });
+                        this.lastShot = now;
+                    }
+                } else if (mode === 4) {
+                    // === 4000-4999分: 赤紅蓮華 ===
+                    const cooldown = 50; 
+                    if (now - this.lastShot > cooldown) {
+                        const rotaryAngle = (frames % 60) / 60 * Math.PI * 2; 
+                        for(let i=0; i<3; i++) {
+                            const finalAngle = rotaryAngle + (i * (Math.PI * 2 / 3));
+                            bullets.push(new Bullet(this.x + this.width / 2, this.y, finalAngle, '#ff4500', 9));
+                        }
+                        this.lastShot = now;
+                    }
+                } else if (mode === 5) {
+                    // === 5000-5999分: 紫影追蹤 (新) ===
+                    const cooldown = 150; 
+                    if (now - this.lastShot > cooldown) {
+                        // 發射兩發追蹤彈
+                        bullets.push(new Bullet(this.x, this.y, -0.2, '#9400d3', 8, 'homing'));
+                        bullets.push(new Bullet(this.x + this.width, this.y, 0.2, '#9400d3', 8, 'homing'));
+                        this.lastShot = now;
+                    }
+                } else if (mode === 6) {
+                    // === 6000-6999分: 雙重螺旋 (新) ===
+                    const cooldown = 80;
+                    if (now - this.lastShot > cooldown) {
+                        // 發射兩條交錯的螺旋，phase 控制方向
+                        bullets.push(new Bullet(this.x + this.width / 2, this.y, 0, '#e6e6fa', 10, 'helix', 1));
+                        bullets.push(new Bullet(this.x + this.width / 2, this.y, 0, '#e6e6fa', 10, 'helix', -1));
+                        this.lastShot = now;
+                    }
+                } else {
+                    // === 7000分+: 黃金神格 (絕對領域 - 無縫隙版) ===
+                    const cooldown = 25; // 極快射速
+                    if (now - this.lastShot > cooldown) {
+                        
+                        // 1. 內圈：順時針金光 (30發) 
+                        // 使用 'god' 類型，子彈會變寬變大，物理上填補縫隙
+                        const count1 = 30; 
+                        const spin1 = frames * 0.06; 
+                        for (let i = 0; i < count1; i++) {
+                            const angle = spin1 + (Math.PI * 2 / count1) * i;
+                            bullets.push(new Bullet(this.x + this.width / 2, this.y + this.height/2, angle, '#ffd700', 9, 'god'));
+                        }
+
+                        // 2. 外圈：逆時針橘光 (30發)
+                        const count2 = 30;
+                        const spin2 = -frames * 0.06 + (Math.PI / count2); 
+                        for (let i = 0; i < count2; i++) {
+                            const angle = spin2 + (Math.PI * 2 / count2) * i;
+                            bullets.push(new Bullet(this.x + this.width / 2, this.y + this.height/2, angle, '#ffa500', 7, 'god'));
+                        }
+                        
+                        // 3. 正前方核心毀滅光束 (更密集)
+                        for (let i = -3; i <= 3; i++) {
+                            bullets.push(new Bullet(this.x + this.width / 2, this.y, i * 0.02, '#ffffff', 16, 'god'));
+                        }
+
+                        this.lastShot = now;
+                    }
+                }
+            }
+        }
+
+        class Bullet {
+            // 新增 phase 參數用於螺旋計算
+            constructor(x, y, angle = 0, color = '#fff', speed = 12, type = 'normal', phase = 1) {
+                this.x = x;
+                this.y = y;
+                this.initialX = x;
+                
+                // 針對 'god' 模式大幅加寬子彈，消除視覺縫隙
+                this.width = (type === 'god') ? 12 : 4; 
+                this.height = (type === 'god') ? 25 : 15;
+
+                this.speed = speed;
+                this.angle = angle; 
+                this.color = color;
+                this.type = type;
+                this.phase = phase;
+                this.tick = 0; 
+                this.markedForDeletion = false;
+            }
+
+            update() {
+                if (this.type === 'wave') {
+                    this.tick++;
+                    this.y -= this.speed;
+                    this.x = this.initialX + Math.sin(this.tick * 0.2) * 25;
+                } 
+                else if (this.type === 'helix') {
+                    // 螺旋移動 (比 wave 寬且成對)
+                    this.tick++;
+                    this.y -= this.speed;
+                    this.x = this.initialX + Math.sin(this.tick * 0.15) * 40 * this.phase;
+                }
+                else if (this.type === 'homing') {
+                    // 簡單追蹤邏輯
+                    this.y -= Math.cos(this.angle) * this.speed;
+                    this.x += Math.sin(this.angle) * this.speed;
+
+                    // 尋找最近的敵人
+                    let closestDist = 9999;
+                    let targetEnemy = null;
+                    
+                    for (let enemy of enemies) {
+                        // 只追蹤前方的敵人
+                        if (enemy.y < this.y) {
+                            const dx = enemy.x - this.x;
+                            const dy = enemy.y - this.y;
+                            const dist = Math.sqrt(dx*dx + dy*dy);
+                            if (dist < closestDist) {
+                                closestDist = dist;
+                                targetEnemy = enemy;
+                            }
+                        }
+                    }
+
+                    if (targetEnemy) {
+                        const targetAngle = Math.atan2(targetEnemy.x - this.x, this.y - targetEnemy.y); // 注意 atan2 參數順序
+                        // 簡單的轉向插值 (Lerp)
+                        const turnSpeed = 0.05;
+                        this.angle += (targetAngle - this.angle) * turnSpeed;
+                    }
+                }
+                else {
+                    this.x += Math.sin(this.angle) * this.speed;
+                    this.y -= Math.cos(this.angle) * this.speed;
+                }
+
+                // 超出邊界刪除
+                if (this.y < -50 || this.x < -50 || this.x > canvas.width + 50 || this.y > canvas.height + 50) {
+                    this.markedForDeletion = true;
+                }
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                
+                if (this.type === 'wave' || this.type === 'helix' || this.type === 'homing') {
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.fillRect(-this.width / 2, 0, this.width, this.height);
+                }
+                ctx.restore();
+            }
+        }
+
+        class Enemy {
+            constructor() {
+                this.width = 40;
+                this.height = 40;
+                this.x = Math.random() * (canvas.width - this.width);
+                this.y = -this.height;
+                // 難度隨分數增加
+                this.speed = (Math.random() * 2 + 2) + (difficultyMultiplier - 1); 
+                this.color = `hsl(${Math.random() * 60 + 300}, 100%, 50%)`; // 紫色到紅色
+                this.markedForDeletion = false;
+                this.type = Math.random() > 0.8 ? 'chaser' : 'basic';
+            }
+
+            update() {
+                this.y += this.speed;
+
+                // 追蹤型敵人稍微向玩家移動
+                if (this.type === 'chaser') {
+                    if (player.x > this.x) this.x += 1;
+                    else this.x -= 1;
+                }
+
+                if (this.y > canvas.height) {
+                    this.markedForDeletion = true;
+                    // 敵人漏掉不扣分，但這是一個設計選擇
+                }
+            }
+
+            draw() {
+                ctx.save();
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+
+                if (this.type === 'chaser') {
+                    // 菱形
+                    ctx.beginPath();
+                    ctx.moveTo(this.x + this.width/2, this.y);
+                    ctx.lineTo(this.x + this.width, this.y + this.height/2);
+                    ctx.lineTo(this.x + this.width/2, this.y + this.height);
+                    ctx.lineTo(this.x, this.y + this.height/2);
+                    ctx.closePath();
+                    ctx.fill();
+                } else {
+                    // 方形但有點尖
+                    ctx.beginPath();
+                    ctx.moveTo(this.x, this.y);
+                    ctx.lineTo(this.x + this.width, this.y);
+                    ctx.lineTo(this.x + this.width/2, this.y + this.height);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.radius = Math.random() * 3 + 1;
+                this.speedX = (Math.random() - 0.5) * 6;
+                this.speedY = (Math.random() - 0.5) * 6;
+                this.color = color;
+                this.life = 1; // 透明度
+                this.decay = Math.random() * 0.05 + 0.02;
+            }
+
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+                this.life -= this.decay;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        class Star {
+            constructor() {
+                this.x = Math.random() * canvas.width;
+                this.y = Math.random() * canvas.height;
+                this.size = Math.random() * 2;
+                this.speed = Math.random() * 3 + 0.5;
+                this.brightness = Math.random();
+            }
+
+            update() {
+                this.y += this.speed + (difficultyMultiplier * 2); // 隨難度加速背景，製造速度感
+                if (this.y > canvas.height) {
+                    this.y = 0;
+                    this.x = Math.random() * canvas.width;
+                }
+            }
+
+            draw() {
+                ctx.fillStyle = `rgba(255, 255, 255, ${this.brightness})`;
+                ctx.fillRect(this.x, this.y, this.size, this.size);
+            }
+        }
+
+        // 全域變數
+        let player;
+        let bullets = [];
+        let enemies = [];
+        let particles = [];
+        let stars = [];
+
+        function init() {
+            player = new Player();
+            bullets = [];
+            enemies = [];
+            particles = [];
+            stars = [];
+            score = 0;
+            frames = 0;
+            difficultyMultiplier = 1;
+            currentWeaponMode = 0;
+            scoreElement.innerText = "分數: 0";
+            
+            // 初始化星空
+            for (let i = 0; i < 100; i++) {
+                stars.push(new Star());
+            }
+        }
+
+        function showWeaponToast(text, color) {
+            weaponToast.innerText = text;
+            weaponToast.style.color = color;
+            weaponToast.style.textShadow = `0 0 10px ${color}`;
+            weaponToast.style.opacity = 1;
+            setTimeout(() => {
+                weaponToast.style.opacity = 0;
+            }, 2000);
+        }
+
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 10; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        function checkCollisions() {
+            // 子彈擊中敵人
+            bullets.forEach((bullet, bIndex) => {
+                enemies.forEach((enemy, eIndex) => {
+                    if (
+                        bullet.x < enemy.x + enemy.width &&
+                        bullet.x + bullet.width > enemy.x &&
+                        bullet.y < enemy.y + enemy.height &&
+                        bullet.y + bullet.height > enemy.y
+                    ) {
+                        // 擊中
+                        createParticles(enemy.x + enemy.width/2, enemy.y + enemy.height/2, enemy.color);
+                        enemy.markedForDeletion = true;
+                        
+                        // 'god' 模式的子彈穿透力強，不會因為擊中一個敵人就消失
+                        // 給予穿透效果 (只有普通子彈會消失)
+                        if (bullet.type !== 'god') {
+                            bullet.markedForDeletion = true;
+                        }
+
+                        // 檢查是否跨越 1000 分門檻
+                        const oldMode = Math.floor(score / 1000);
+                        score += 100;
+                        const newMode = Math.floor(score / 1000);
+                        
+                        scoreElement.innerText = "分數: " + score;
+                        
+                        // 模式切換邏輯
+                        if (newMode > oldMode) {
+                            if (newMode === 1) showWeaponToast("武器模式：光束機槍", "#ff00ff");
+                            else if (newMode === 2) showWeaponToast("武器模式：翠綠暴風", "#00ff00");
+                            else if (newMode === 3) showWeaponToast("武器模式：雷電波浪", "#00bfff");
+                            else if (newMode === 4) showWeaponToast("武器模式：赤紅蓮華", "#ff4500");
+                            else if (newMode === 5) showWeaponToast("武器模式：紫影追蹤", "#9400d3");
+                            else if (newMode === 6) showWeaponToast("武器模式：雙重螺旋", "#e6e6fa");
+                            else if (newMode >= 7) showWeaponToast("武器模式：黃金神格 (絕對領域)", "#ffd700");
+                            
+                            // 升級爆炸特效
+                            for(let i=0; i<20; i++) {
+                                createParticles(player.x + player.width/2, player.y, '#ffffff');
+                            }
+                        }
+
+                        // 難度遞增
+                        if (score % 500 === 0) {
+                            difficultyMultiplier += 0.1;
+                        }
+                    }
+                });
+            });
+
+            // 敵人撞到玩家
+            enemies.forEach(enemy => {
+                // 簡單的碰撞箱縮小一點，讓判定更寬容
+                const padding = 10;
+                if (
+                    player.x + padding < enemy.x + enemy.width &&
+                    player.x + player.width - padding > enemy.x &&
+                    player.y + padding < enemy.y + enemy.height &&
+                    player.y + player.height - padding > enemy.y
+                ) {
+                    gameOver();
+                }
+            });
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            createParticles(player.x + player.width/2, player.y + player.height/2, '#00ffff');
+            setTimeout(() => {
+                finalScoreElement.innerText = score;
+                gameOverScreen.classList.remove('hidden');
+            }, 500); // 稍微延遲讓玩家看到爆炸
+        }
+
+        function animate() {
+            if (!gameRunning) return;
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 更新背景
+            stars.forEach(star => {
+                star.update();
+                star.draw();
+            });
+
+            // 玩家
+            player.update();
+            player.draw();
+
+            // 子彈
+            bullets.forEach((bullet, index) => {
+                bullet.update();
+                bullet.draw();
+                if (bullet.markedForDeletion) bullets.splice(index, 1);
+            });
+
+            // 敵人生成邏輯
+            if (frames % (Math.max(20, 60 - Math.floor(score/200))) === 0) {
+                enemies.push(new Enemy());
+            }
+
+            // 敵人
+            enemies.forEach((enemy, index) => {
+                enemy.update();
+                enemy.draw();
+                if (enemy.markedForDeletion) enemies.splice(index, 1);
+            });
+
+            // 粒子
+            particles.forEach((particle, index) => {
+                particle.update();
+                particle.draw();
+                if (particle.life <= 0) particles.splice(index, 1);
+            });
+
+            checkCollisions();
+
+            frames++;
+            requestAnimationFrame(animate);
+        }
+
+        // 按鈕監聽器
+        startBtn.addEventListener('click', () => {
+            init();
+            startScreen.classList.add('hidden');
+            gameRunning = true;
+            animate();
+        });
+
+        restartBtn.addEventListener('click', () => {
+            gameOverScreen.classList.add('hidden');
+            init();
+            gameRunning = true;
+            animate();
+        });
+
+        // 初始化一次背景，讓開始畫面不那麼黑
+        init();
+        stars.forEach(star => star.draw());
+
+    </script>
+</body>
+</html>
